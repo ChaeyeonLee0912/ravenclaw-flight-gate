@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="referrer" content="no-referrer">
 <meta name="robots" content="noindex,nofollow">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self' https://raw.githubusercontent.com https://*.trycloudflare.com; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self' https://api.github.com https://raw.githubusercontent.com https://*.trycloudflare.com; base-uri 'none'; form-action 'none'">
 <title>Ravenclaw, win them all!</title>
 <style>
 *{box-sizing:border-box}body{color:#f7eed7;background:radial-gradient(ellipse at 50% 28%,#284977 0,#101f3b 49%,#060e20 100%);font:16px/1.7 "Malgun Gothic",sans-serif;min-height:100vh;margin:0;display:grid;place-items:center}body:before,body:after{content:"";position:fixed;inset:18px;pointer-events:none;border:1px solid #bc9d6544}body:after{inset:23px;border-color:#f8d79035}main{width:min(88vw,520px);text-align:center;padding:44px 14px}svg{width:156px;stroke:#efd497;stroke-width:1.5;fill:none;filter:drop-shadow(0 0 12px #ffc76148)}h1{font:normal clamp(28px,6vw,42px)/1.18 Georgia,serif;margin:24px 0 12px}em{color:#efd299}p{color:#d1e4fa;word-break:keep-all;margin:28px 0}button{background:#f3d193;color:#0c1a34;cursor:pointer;border:0;font:bold 15px "Malgun Gothic",sans-serif;padding:13px 38px;clip-path:polygon(10px 0,100% 0,100% calc(100% - 10px),calc(100% - 10px) 100%,0 100%,0 10px)}button:focus-visible,button:hover{background:#fff3cc}small{font:12px Georgia,serif;letter-spacing:.28em;display:block;margin-top:18px;color:#aac9ef}
@@ -28,6 +28,7 @@
 const statusText=document.getElementById('status'),retry=document.getElementById('retry');
 const secret=location.hash.slice(1),decode=s=>Uint8Array.from(atob(s.replace(/-/g,'+').replace(/_/g,'/')),c=>c.charCodeAt(0));
 const source='https://raw.githubusercontent.com/ChaeyeonLee0912/ravenclaw-flight-gate/main/route.json';
+const latest='https://api.github.com/repos/ChaeyeonLee0912/ravenclaw-flight-gate/contents/route.json';
 let timer,busy=false;
 async function load(path){
  const r=await fetch(path+'?v='+Date.now(),{cache:'no-store',credentials:'omit',referrerPolicy:'no-referrer',signal:AbortSignal.timeout(7000)});
@@ -40,15 +41,23 @@ async function enter(){
  busy=true;clearTimeout(timer);retry.hidden=true;
  statusText.textContent='경기장에 연결하고 있어요…';
  try{
-  const packet=await load(source).catch(()=>load('./route.json'));
   const key=await crypto.subtle.importKey('raw',decode(secret),'AES-GCM',false,['decrypt']);
-  const bytes=await crypto.subtle.decrypt({name:'AES-GCM',iv:decode(packet.iv)},key,decode(packet.box));
-  const {url,tag}=JSON.parse(new TextDecoder().decode(bytes));
-  if(!/^https:\/\/[a-z0-9-]+\.trycloudflare\.com$/.test(url)||!tag)throw Error();
-  const live=await load(url+'/entrance');
-  if(live.tag!==tag)throw Error();
-  statusText.textContent='경기장으로 이동해요.';
-  location.replace(url+'/');
+  const tried=new Set();
+  for(const path of [latest,'./route.json',source]){
+   try{
+    const result=await load(path);
+    const packet=path===latest?JSON.parse(atob(result.content)):result;
+    const bytes=await crypto.subtle.decrypt({name:'AES-GCM',iv:decode(packet.iv)},key,decode(packet.box));
+    const {url,tag}=JSON.parse(new TextDecoder().decode(bytes));
+    if(!/^https:\/\/[a-z0-9-]+\.trycloudflare\.com$/.test(url)||!tag||tried.has(url))continue;
+    tried.add(url);
+    const live=await load(url+'/entrance');
+    if(live.tag!==tag)continue;
+    statusText.textContent='경기장으로 이동해요.';
+    location.replace(url+'/');return
+   }catch(err){if(err.name==='OperationError')throw err}
+  }
+  throw Error();
  }catch(e){
   if(e.name==='OperationError'){statusText.textContent='공유 링크의 접속 키가 맞지 않아요. 전체 링크를 다시 확인해 주세요.';return}
   statusText.textContent='지금은 경기장에 연결할 수 없어요. 20초 후 다시 시도할게요.';
